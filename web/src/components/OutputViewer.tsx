@@ -3,6 +3,7 @@
 import { useRef, useState } from "react";
 import { ErrorMessage } from "@/components/ErrorMessage";
 import { ExamPreview } from "@/components/ExamPreview";
+import { downloadPastPaperDocx } from "@/lib/downloadDocx";
 import { downloadPreviewPdf } from "@/lib/downloadPdf";
 import type { PageLayout } from "@/lib/types";
 
@@ -31,19 +32,33 @@ export function OutputViewer({
 }: Props) {
   const empty = !text.trim();
   const rootRef = useRef<HTMLDivElement>(null);
-  const [saving, setSaving] = useState(false);
+  const [saving, setSaving] = useState<"" | "pdf" | "word">("");
   const [error, setError] = useState("");
+  const paper = variant === "paper";
 
   async function onDownload() {
     if (!rootRef.current) return;
-    setSaving(true);
+    setSaving("pdf");
     setError("");
     try {
       await downloadPreviewPdf(filename, rootRef.current);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not build the PDF.");
     } finally {
-      setSaving(false);
+      setSaving("");
+    }
+  }
+
+  async function onDownloadWord() {
+    if (!rootRef.current) return;
+    setSaving("word");
+    setError("");
+    try {
+      await downloadPastPaperDocx(filename.replace(/\.pdf$/i, ".docx"), rootRef.current, text, pages ?? []);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not build the Word document.");
+    } finally {
+      setSaving("");
     }
   }
 
@@ -51,14 +66,26 @@ export function OutputViewer({
     <section className="rounded-2xl border border-slate-200 bg-white">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-3">
         <h3 className="font-serif text-lg font-semibold text-slate-900">{title}</h3>
-        <button
-          type="button"
-          disabled={empty || saving}
-          onClick={onDownload}
-          className="rounded-full bg-blue-700 px-4 py-1.5 text-sm font-medium text-white hover:bg-blue-800 disabled:opacity-40"
-        >
-          {saving ? "Preparing PDF…" : "Download PDF"}
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {paper ? (
+            <button
+              type="button"
+              disabled={empty || Boolean(saving)}
+              onClick={onDownloadWord}
+              className="rounded-full bg-white px-4 py-1.5 text-sm font-medium text-blue-800 ring-1 ring-blue-200 hover:bg-blue-50 disabled:opacity-40"
+            >
+              {saving === "word" ? "Preparing Word…" : "Download Word"}
+            </button>
+          ) : null}
+          <button
+            type="button"
+            disabled={empty || Boolean(saving)}
+            onClick={onDownload}
+            className="rounded-full bg-blue-700 px-4 py-1.5 text-sm font-medium text-white hover:bg-blue-800 disabled:opacity-40"
+          >
+            {saving === "pdf" ? "Preparing PDF…" : "Download PDF"}
+          </button>
+        </div>
       </div>
       <div className="px-4">
         <ErrorMessage message={error} />
