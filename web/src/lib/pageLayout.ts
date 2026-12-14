@@ -18,6 +18,11 @@ export function splitQuestions(text: string): { number: number; body: string }[]
   const starts: { index: number; number: number }[] = [];
   let open = 0;
   for (const match of matches) {
+    const at = match.index ?? 0;
+    const contentAt = cleaned[at] === "\n" ? at + 1 : at;
+    const lineEnd = cleaned.indexOf("\n", contentAt);
+    const line = cleaned.slice(contentAt, lineEnd < 0 ? cleaned.length : lineEnd);
+    if (isPlanningLine(line)) continue;
     const number = Number(match[1] || match[2] || match[3] || 0);
     const isSolutionLine = Boolean(match[3]);
     if (!Number.isFinite(number) || number <= 0) continue;
@@ -142,11 +147,11 @@ const SOLUTION_QUESTION_STEM = /^\d{1,2}\.\s+[A-Z]/;
 export function splitSolutionHeading(line: string): { number: number; rest: string } | null {
   const text = line.trim();
   if (!text) return null;
-  const mixed = text.match(/^(\d{1,2})\s+Solution\s+(\d{1,2})\s*[:.]?\s*(.*)$/i);
+  const mixed = text.match(/^(\d{1,2})\s+Solutions?\s+(\d{1,2})\s*[:.]?\s*(.*)$/i);
   if (mixed) return { number: Number(mixed[2]), rest: mixed[3].trim() };
-  const leading = text.match(/^(\d{1,2})\s+Solution\s*[:.]?\s*(.*)$/i);
+  const leading = text.match(/^(\d{1,2})\s+Solutions?\s*[:.]?\s*(.*)$/i);
   if (leading) return { number: Number(leading[1]), rest: leading[2].trim() };
-  const named = text.match(/^(?:(\d{1,2})\s+)?Solution\s*(\d+)\s*[:.]?\s*(.*)$/i);
+  const named = text.match(/^(?:(\d{1,2})\s+)?Solutions?\s*(\d+)\s*[:.]?\s*(.*)$/i);
   if (named) return { number: Number(named[2] || named[1]), rest: named[3].trim() };
   if (text.length <= 8 && /^(\d{1,2})\s*[:.]\s*$/.test(text)) {
     return { number: Number(text.match(/\d+/)?.[0]), rest: "" };
@@ -290,8 +295,9 @@ export function layoutSolutionLikeUpload(
       }
     }
     numbers.forEach((number) => {
-      const question = byNumber.get(number) || "";
-      const answer = withoutRepeatedQuestion(question, answers.get(number) || "");
+      const rawQuestion = byNumber.get(number) || "";
+      const question = withoutPlanningNotes(rawQuestion);
+      const answer = withoutPlanningNotes(withoutRepeatedQuestion(rawQuestion, answers.get(number) || ""));
       if (question) parts.push(question);
       if (answer.trim()) parts.push(answer.trim());
       else if (!question) parts.push(`Solution ${number}:`);
@@ -350,12 +356,33 @@ function isProgramWorking(text: string): boolean {
   return /\b(?:import|def|numpy|sympy)\b|\b(?:np|sp)\.|\*\*/.test(text);
 }
 
+/** Model notes such as "Q1: ... Need velocity" are not a worked solution. */
+function isPlanningLine(line: string): boolean {
+  const text = line.trim();
+  if (!text) return false;
+  if (/^Q\d{1,2}\s*:/i.test(text) && /\bneed\b/i.test(text)) return true;
+  if (/^(?:we need|i need|let me|but wait|the reference solution|this is quite|it seems|actually|okay[, ]|ok,|the user |i'll |i will )/i.test(text)) {
+    return true;
+  }
+  return /\b(?:but wait|this is quite cryptic|that seems plausible|the reference solution (?:for|had|is))\b/i.test(text);
+}
+
+export function withoutPlanningNotes(text: string): string {
+  return text
+    .split("\n")
+    .filter((line) => !isPlanningLine(line))
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
 function hasWrittenWorking(text: string): boolean {
-  return /=/.test(text) || /therefore/i.test(text);
+  const exam = withoutPlanningNotes(text);
+  return /=/.test(exam) || /therefore/i.test(exam);
 }
 
 function isQuestionStem(text: string): boolean {
-  return /^\s*(?:Q\.?\s*)?\d{1,2}\.\s+[A-Za-z]/.test(text) && !hasWrittenWorking(text);
+  return /^\s*(?:Q\.?\s*)?\d{1,2}\.\s+[A-Za-z]/.test(withoutPlanningNotes(text));
 }
 
 function withoutRepeatedQuestion(question: string, answer: string): string {
@@ -372,7 +399,7 @@ function withoutRepeatedQuestion(question: string, answer: string): string {
 function answersByQuestion(solutionText: string): Map<number, string> {
   const answers = new Map<number, string>();
   const remember = (number: number, body: string) => {
-    const cleaned = body.trim();
+    const cleaned = withoutPlanningNotes(body);
     if (!cleaned) return;
     const previous = answers.get(number) || "";
     if (!previous) {
@@ -386,14 +413,20 @@ function answersByQuestion(solutionText: string): Map<number, string> {
       return;
     }
     if (previousIsExam && !nextIsExam) return;
-    if (hasWrittenWorking(previous) && isQuestionStem(cleaned)) return;
-    if (hasWrittenWorking(cleaned) && isQuestionStem(previous)) {
+    const previousWorking = hasWrittenWorking(previous) && !isQuestionStem(previous);
+    const nextWorking = hasWrittenWorking(cleaned) && !isQuestionStem(cleaned);
+    if (previousWorking && !nextWorking) return;
+    if (nextWorking && !previousWorking) {
       answers.set(number, cleaned);
       return;
     }
     if (cleaned.length > previous.length) answers.set(number, cleaned);
   };
-  for (const section of collectSolutionSections(solutionText)) remember(section.number, section.body);
+  for (const section of collectSolutionSections(solutionText)) {
+    const heading = `Solution ${section.number}:`;
+    const body = section.body.trim();
+    remember(section.number, body.startsWith(heading) ? body : `${heading}\n${body}`.trim());
+  }
   for (const question of splitQuestions(stripPrintedPageLabels(solutionText))) {
     remember(question.number, question.body.replace(/^Q\.?\s*\d+[^\n]*\n/i, ""));
   }
@@ -406,9 +439,10 @@ export function questionsMissingAnswers(paperText: string, solutionText: string)
   return splitQuestions(stripPrintedPageLabels(paperText))
     .filter((question) => question.body.trim().length > 40)
     .filter((question) => {
-      const answer = answers.get(question.number) || "";
-      const working = withoutRepeatedQuestion(question.body, answer);
+      const answer = withoutPlanningNotes(answers.get(question.number) || "");
+      const working = withoutPlanningNotes(withoutRepeatedQuestion(question.body, answer));
       if (isProgramWorking(answer) || isProgramWorking(working)) return true;
+      if (hasWrittenWorking(working) && !isQuestionStem(working)) return false;
       return working.replace(/\s+/g, "").length < 24;
     })
     .map((question) => question.number);

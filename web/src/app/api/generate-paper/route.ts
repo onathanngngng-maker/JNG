@@ -136,16 +136,19 @@ export async function POST(request: Request) {
       };
     }
     let solution = parsed.suggestedSolution;
-    const missing = questionsMissingAnswers(parsed.pastPaper, solution);
-    for (const number of missing) {
-      const extra = await completeWithOpenRouter(
-        buildMissingSolutionPrompt({
-          generatedPaper: parsed.pastPaper,
-          solutionText,
-          missing: [number],
-        }),
-      );
-      solution = `${solution}\n\n${extra}`;
+    for (let pass = 0; pass < 2; pass += 1) {
+      const missing = questionsMissingAnswers(parsed.pastPaper, solution);
+      if (!missing.length) break;
+      for (const number of missing) {
+        const extra = await completeWithOpenRouter(
+          buildMissingSolutionPrompt({
+            generatedPaper: parsed.pastPaper,
+            solutionText,
+            missing: [number],
+          }),
+        );
+        solution = `${solution}\n\n${extra}`;
+      }
     }
     parsed = { ...parsed, suggestedSolution: asExamWorking(solution), markingScheme: "" };
     return NextResponse.json({

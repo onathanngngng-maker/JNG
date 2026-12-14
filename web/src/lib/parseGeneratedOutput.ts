@@ -1,3 +1,4 @@
+import { withoutPlanningNotes } from "@/lib/pageLayout";
 import { tidyGeneratedMath } from "@/lib/tidyMath";
 import type { ParsedOutput } from "@/lib/types";
 
@@ -80,6 +81,8 @@ export function asExamWorking(text: string): string {
     .replace(/(?<=[\w)])\*\*\{?(-?\d+)\}?/g, (_, digits: string) => toSuperscript(digits))
     .replace(/\n{3,}/g, "\n\n")
     .trim();
+  const exam = withoutPlanningNotes(cleaned);
+  if (exam) return exam;
   if (cleaned.length < 40 && text.trim().length >= 40) return text.trim();
   return cleaned;
 }
