@@ -68,7 +68,13 @@ export function GenerateForm() {
           })),
         }),
       });
-      const payload = (await response.json()) as ParsedOutput & { error?: string };
+      const rawBody = await response.text();
+      let payload: ParsedOutput & { error?: string };
+      try {
+        payload = JSON.parse(rawBody) as ParsedOutput & { error?: string };
+      } catch {
+        throw new Error("Generation was cut off before a paper came back. Click Generate once more.");
+      }
       if (!response.ok) {
         throw new Error(payload.error || "Generation failed.");
       }
