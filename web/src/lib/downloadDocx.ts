@@ -6,12 +6,12 @@ import {
   Paragraph,
   TextRun,
 } from "docx";
-import { paginateLikeOriginal } from "@/lib/pageLayout";
+import { layoutSolutionLikeUpload, paginateLikeOriginal } from "@/lib/pageLayout";
 import { tidyGeneratedMath } from "@/lib/tidyMath";
 import type { PageLayout } from "@/lib/types";
 
 /**
- * Word export is a local conversion of the paper already generated and shown for the PDF.
+ * Word export is a local conversion of the paper or solution already generated and shown for the PDF.
  * It does not call the model and does not use the API key.
  */
 
@@ -254,33 +254,36 @@ function figureParagraph(figure: FigureFile) {
   });
 }
 
-export function buildPastPaperDocument(
-  paperText: string,
-  pages: PageLayout[],
+function documentFromPages(
+  laid: Array<{ page: number; htmlSource: string; questionNumbers: number[] }>,
   figures: Map<string, FigureFile>,
+  options: {
+    title: string;
+    description: string;
+    header: string;
+    intro: string;
+    imagesFor: (page: { page: number; htmlSource: string; questionNumbers: number[] }) => {
+      images: string[];
+      anchors?: string[];
+    };
+    fallbackText: string;
+  },
 ): Document {
-  const laid = paginateLikeOriginal(paperText, pages);
   const sections = laid.flatMap((page, pageIndex) => {
     const source = paperTextForWord(page.htmlSource);
-    const layout = pages.find((row) => row.page === page.page);
-    const images = layout?.images ?? [];
-    const blocks = placePaperFigures(source, images.length, layout?.imageAnchors, page.questionNumbers);
+    const { images, anchors } = options.imagesFor(page);
+    const blocks = placePaperFigures(source, images.length, anchors, page.questionNumbers);
     const visible = source.replace(/\[FIGURE FROM ORIGINAL PAGE \d+\]/gi, "").trim();
     if (!visible && !images.length) return [];
 
     const children: Paragraph[] = [];
     if (pageIndex === 0) {
-      children.push(
-        textParagraph("Edit any question in this document. Figures are copied from the uploaded paper.", {
-          italics: true,
-          size: 20,
-          color: "475569",
-        }),
-      );
+      children.push(textParagraph(options.intro, { italics: true, size: 20, color: "475569" }));
     }
     for (const block of blocks) {
       if (block.kind === "text") {
-        children.push(textParagraph(block.text));
+        const heading = /^Solution\s+\d+\s*:/.test(block.text);
+        children.push(textParagraph(block.text, heading ? { bold: true } : undefined));
         continue;
       }
       const src = images[block.index];
@@ -303,7 +306,7 @@ export function buildPastPaperDocument(
               new Paragraph({
                 children: [
                   new TextRun({
-                    text: `Generated past paper · Page ${page.page}`,
+                    text: `${options.header} · Page ${page.page}`,
                     font: "Times New Roman",
                     size: 18,
                     italics: true,
@@ -320,15 +323,63 @@ export function buildPastPaperDocument(
   });
 
   return new Document({
-    title: "Generated past paper",
-    description: "Editable copy of the generated past paper questions.",
+    title: options.title,
+    description: options.description,
     sections: sections.length
       ? sections
-      : [
-          {
-            children: [textParagraph(paperTextForWord(paperText) || "The generated paper was empty.")],
-          },
-        ],
+      : [{ children: [textParagraph(options.fallbackText || "The generated text was empty.")] }],
+  });
+}
+
+export function buildPastPaperDocument(
+  paperText: string,
+  pages: PageLayout[],
+  figures: Map<string, FigureFile>,
+): Document {
+  return documentFromPages(paginateLikeOriginal(paperText, pages), figures, {
+    title: "Generated past paper",
+    description: "Editable copy of the generated past paper questions.",
+    header: "Generated past paper",
+    intro: "Edit any question in this document. Figures are copied from the uploaded paper.",
+    imagesFor: (page) => {
+      const layout = pages.find((row) => row.page === page.page);
+      return { images: layout?.images ?? [], anchors: layout?.imageAnchors };
+    },
+    fallbackText: paperTextForWord(paperText),
+  });
+}
+
+function solutionFigures(page: { htmlSource: string; questionNumbers: number[] }, paperPages: PageLayout[]) {
+  const images: string[] = [];
+  const anchors: string[] = [];
+  for (const source of paperPages) {
+    const sharesQuestion = page.questionNumbers.some((number) => source.questionNumbers.includes(number));
+    source.images.forEach((src, index) => {
+      const anchor = source.imageAnchors?.[index];
+      const label = anchor?.trim().match(/^\(([a-z])\)$/i)?.[1];
+      if (label && !new RegExp(`\\(${label}\\)`, "i").test(page.htmlSource)) return;
+      if (!label && !sharesQuestion && page.questionNumbers.length) return;
+      images.push(src);
+      anchors.push(anchor || "");
+    });
+  }
+  return { images, anchors };
+}
+
+export function buildSolutionDocument(
+  solutionText: string,
+  paperText: string,
+  solutionPages: PageLayout[],
+  paperPages: PageLayout[],
+  figures: Map<string, FigureFile>,
+): Document {
+  return documentFromPages(layoutSolutionLikeUpload(solutionText, paperText, solutionPages), figures, {
+    title: "Generated suggested solution",
+    description: "Editable copy of the generated suggested solution.",
+    header: "Generated suggested solution",
+    intro: "Edit any working in this document. Figures are copied from the uploaded paper.",
+    imagesFor: (page) => solutionFigures(page, paperPages),
+    fallbackText: paperTextForWord(solutionText),
   });
 }
 
@@ -376,6 +427,16 @@ function saveBlob(blob: Blob, filename: string) {
   URL.revokeObjectURL(url);
 }
 
+async function saveDocx(filename: string, root: HTMLElement | null, text: string, doc: Document) {
+  if (!root) throw new Error("The preview is not ready yet.");
+  const pdfPages = [...root.querySelectorAll<HTMLElement>(".pdf-page")];
+  if (!pdfPages.length) throw new Error("Nothing on the page to export.");
+  if (!text.trim()) throw new Error("The generated text is empty.");
+  const blob = await Packer.toBlob(doc);
+  const safe = filename.toLowerCase().endsWith(".docx") ? filename : `${filename}.docx`;
+  saveBlob(blob, safe);
+}
+
 export async function downloadPastPaperDocx(
   filename: string,
   root: HTMLElement | null,
@@ -383,14 +444,25 @@ export async function downloadPastPaperDocx(
   pages: PageLayout[],
 ) {
   if (!root) throw new Error("The preview is not ready yet.");
-  const pdfPages = [...root.querySelectorAll<HTMLElement>(".pdf-page")];
-  if (!pdfPages.length) throw new Error("Nothing on the page to export.");
-  if (!paperText.trim()) throw new Error("The generated paper is empty.");
-
   // Same generated paper the PDF is built from. This stays in the browser.
   const figures = figuresFromPreview(root, pages);
-  const doc = buildPastPaperDocument(paperText, pages, figures);
-  const blob = await Packer.toBlob(doc);
-  const safe = filename.toLowerCase().endsWith(".docx") ? filename : `${filename}.docx`;
-  saveBlob(blob, safe);
+  await saveDocx(filename, root, paperText, buildPastPaperDocument(paperText, pages, figures));
+}
+
+export async function downloadSolutionDocx(
+  filename: string,
+  root: HTMLElement | null,
+  solutionText: string,
+  paperText: string,
+  solutionPages: PageLayout[],
+  paperPages: PageLayout[],
+) {
+  if (!root) throw new Error("The preview is not ready yet.");
+  const figures = figuresFromPreview(root, paperPages);
+  await saveDocx(
+    filename,
+    root,
+    solutionText,
+    buildSolutionDocument(solutionText, paperText, solutionPages, paperPages, figures),
+  );
 }

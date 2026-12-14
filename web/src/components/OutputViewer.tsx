@@ -3,7 +3,7 @@
 import { useRef, useState } from "react";
 import { ErrorMessage } from "@/components/ErrorMessage";
 import { ExamPreview } from "@/components/ExamPreview";
-import { downloadPastPaperDocx } from "@/lib/downloadDocx";
+import { downloadPastPaperDocx, downloadSolutionDocx } from "@/lib/downloadDocx";
 import { downloadPreviewPdf } from "@/lib/downloadPdf";
 import type { PageLayout } from "@/lib/types";
 
@@ -54,7 +54,12 @@ export function OutputViewer({
     setSaving("word");
     setError("");
     try {
-      await downloadPastPaperDocx(filename.replace(/\.pdf$/i, ".docx"), rootRef.current, text, pages ?? []);
+      const wordName = filename.replace(/\.pdf$/i, ".docx");
+      if (paper) {
+        await downloadPastPaperDocx(wordName, rootRef.current, text, pages ?? []);
+      } else {
+        await downloadSolutionDocx(wordName, rootRef.current, text, paperText ?? "", pages ?? [], paperPages ?? []);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not build the Word document.");
     } finally {
@@ -67,16 +72,14 @@ export function OutputViewer({
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-3">
         <h3 className="font-serif text-lg font-semibold text-slate-900">{title}</h3>
         <div className="flex flex-wrap items-center gap-2">
-          {paper ? (
-            <button
-              type="button"
-              disabled={empty || Boolean(saving)}
-              onClick={onDownloadWord}
-              className="rounded-full bg-white px-4 py-1.5 text-sm font-medium text-blue-800 ring-1 ring-blue-200 hover:bg-blue-50 disabled:opacity-40"
-            >
-              {saving === "word" ? "Preparing Word…" : "Download Word"}
-            </button>
-          ) : null}
+          <button
+            type="button"
+            disabled={empty || Boolean(saving)}
+            onClick={onDownloadWord}
+            className="rounded-full bg-white px-4 py-1.5 text-sm font-medium text-blue-800 ring-1 ring-blue-200 hover:bg-blue-50 disabled:opacity-40"
+          >
+            {saving === "word" ? "Preparing Word…" : "Download Word"}
+          </button>
           <button
             type="button"
             disabled={empty || Boolean(saving)}
