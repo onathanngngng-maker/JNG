@@ -1,9 +1,9 @@
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
-import { buildMissingSolutionPrompt, buildPaperPrompt, buildSolutionPrompt } from "@/lib/buildPaperPrompt";
+import { buildMissingSolutionPrompt, buildPaperPrompt, buildPaperRetryPrompt, buildSolutionPrompt } from "@/lib/buildPaperPrompt";
 import { figureLocksBroken, figureLocksFromPaper, repairFigureLocksLocally } from "@/lib/figureLocks";
 import { completeWithOpenRouter } from "@/lib/openrouter";
-import { questionsMissingAnswers } from "@/lib/pageLayout";
+import { isPlanningDump, looksLikeExamPaper, questionsMissingAnswers, withoutPlanningNotes } from "@/lib/pageLayout";
 import { asExamWorking, parseGeneratedOutput, substantiveText } from "@/lib/parseGeneratedOutput";
 import { ACCESS_COOKIE, cookieAllowsAccess } from "@/lib/siteAccess";
 
@@ -101,9 +101,31 @@ export async function POST(request: Request) {
     pageLayout,
   });
 
+  const expectedCount =
+    new Set(pageLayout.flatMap((page) => page.questionNumbers)).size || undefined;
+
   try {
-    const raw = await completeWithOpenRouter(prompt);
+    let raw = await completeWithOpenRouter(prompt);
     let parsed = parseGeneratedOutput(raw);
+    parsed = { ...parsed, pastPaper: withoutPlanningNotes(parsed.pastPaper) };
+    const expected = expectedCount ?? 0;
+    if (!looksLikeExamPaper(parsed.pastPaper, expected)) {
+      raw = await completeWithOpenRouter(
+        buildPaperRetryPrompt({
+          pastPaperText,
+          solutionText,
+          subject,
+          academicLevel,
+          extraInstructions,
+          pageLayout,
+        }),
+      );
+      parsed = parseGeneratedOutput(raw);
+      parsed = { ...parsed, pastPaper: withoutPlanningNotes(parsed.pastPaper) };
+    }
+    if (!looksLikeExamPaper(parsed.pastPaper, expected)) {
+      throw new Error("The model wrote planning notes instead of the past paper. Click Generate once more.");
+    }
     const locks = figureLocksFromPaper(pastPaperText, pageLayout);
     parsed = repairFigureLocksLocally(parsed, figureLocksBroken(parsed, locks));
     if (substantiveText(parsed.pastPaper).length < 40) {
@@ -111,7 +133,8 @@ export async function POST(request: Request) {
         "The model returned the section headings and no questions. Click Generate once more.",
       );
     }
-    if (substantiveText(parsed.suggestedSolution).length < 40) {
+    const solutionIsNotes = isPlanningDump(parsed.suggestedSolution);
+    if (solutionIsNotes || substantiveText(withoutPlanningNotes(parsed.suggestedSolution)).length < 40) {
       const solutionRaw = await completeWithOpenRouter(
         buildSolutionPrompt({
           generatedPaper: parsed.pastPaper,
@@ -122,13 +145,11 @@ export async function POST(request: Request) {
         }),
       );
       const solutionParsed = parseGeneratedOutput(solutionRaw);
-      const suggestedSolution = [solutionParsed.suggestedSolution, solutionParsed.markingScheme, solutionParsed.pastPaper, solutionRaw]
-        .sort((left, right) => substantiveText(right).length - substantiveText(left).length)[0] || "";
-      if (substantiveText(suggestedSolution).length < 40) {
-        throw new Error(
-          "The questions were written, but the suggested solution did not come back. Click Generate once more.",
-        );
-      }
+      const suggestedSolution =
+        [solutionParsed.suggestedSolution, solutionParsed.markingScheme, solutionParsed.pastPaper, solutionRaw]
+          .map((text) => withoutPlanningNotes(text))
+          .filter((text) => text && !isPlanningDump(text))
+          .sort((left, right) => substantiveText(right).length - substantiveText(left).length)[0] || "";
       parsed = {
         ...parsed,
         suggestedSolution,

@@ -356,15 +356,57 @@ function isProgramWorking(text: string): boolean {
   return /\b(?:import|def|numpy|sympy)\b|\b(?:np|sp)\.|\*\*/.test(text);
 }
 
-/** Model notes such as "Q1: ... Need velocity" are not a worked solution. */
+/** Model notes such as "The user wants…" or "Q1: … Need …" are not an exam. */
 function isPlanningLine(line: string): boolean {
   const text = line.trim();
   if (!text) return false;
-  if (/^Q\d{1,2}\s*:/i.test(text) && /\bneed\b/i.test(text)) return true;
-  if (/^(?:we need|i need|let me|but wait|the reference solution|this is quite|it seems|actually|okay[, ]|ok,|the user |i'll |i will )/i.test(text)) {
+  if (/^Q\d{1,2}\s*:/i.test(text)) return true;
+  if (/^\s*[-*]?\s*.{0,60}→.{0,60}$/.test(text)) return true;
+  if (
+    /^(?:the user\b|let me\b|wait,|hmm\b|key rules\b|figure position\b|this run\b|subject\s*:|level\s*:|page \d+\s*:|no printed figure\b|do not write a marking)/i.test(
+      text,
+    )
+  ) {
     return true;
   }
-  return /\b(?:but wait|this is quite cryptic|that seems plausible|the reference solution (?:for|had|is))\b/i.test(text);
+  if (
+    /\b(?:the user wants|let me analyze|let me go through|let me re-read|close-variant|there(?:'s| is) no mapping|i need to|i'll |i will |but wait|this is quite cryptic|that seems plausible|the reference solution (?:for|had|is))\b/i.test(
+      text,
+    )
+  ) {
+    return true;
+  }
+  return /^(?:we need|i need|let me|but wait|the reference solution|this is quite|it seems|actually|okay[, ]|ok,|the user |i'll |i will )/i.test(
+    text,
+  );
+}
+
+/** Numbered exam questions, such as "1. A linac beam…", not a number-change note. */
+export function examQuestionCount(text: string): number {
+  const found = new Set<number>();
+  for (const match of withoutPlanningNotes(text).matchAll(/(?:^|\n)\s*(\d{1,2})\.\s+[A-Z]/g)) {
+    found.add(Number(match[1]));
+  }
+  return found.size;
+}
+
+export function isPlanningDump(text: string): boolean {
+  const lines = text.split("\n").map((line) => line.trim()).filter(Boolean);
+  const planning = lines.filter((line) => isPlanningLine(line)).length;
+  const questions = examQuestionCount(text);
+  if (questions === 0 && (planning >= 2 || /\b(?:the user wants|let me analyze|this run \d|figure position|close-variant)\b/i.test(text))) {
+    return true;
+  }
+  return planning >= 6 && questions < 2;
+}
+
+export function looksLikeExamPaper(text: string, expectedCount: number): boolean {
+  const cleaned = withoutPlanningNotes(text);
+  if (cleaned.replace(/\s+/g, "").length < 40) return false;
+  const questions = examQuestionCount(cleaned);
+  if (isPlanningDump(text) && questions < Math.max(1, Math.ceil(expectedCount / 2))) return false;
+  if (expectedCount >= 2 && questions < Math.ceil(expectedCount / 2)) return false;
+  return true;
 }
 
 export function withoutPlanningNotes(text: string): string {

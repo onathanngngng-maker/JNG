@@ -65,6 +65,7 @@ ${figureLocks}
 ${variantPlan}
 
 Write only the past paper in this reply. Put the full question text under this heading. Do not write the solution yet.
+The first line must be --- PAGE 1 ---. Write the exam questions only. Do not plan, do not restate these rules, and do not mention the user.
 GENERATED PAST PAPER
 
 REFERENCE PAST PAPER:
@@ -148,6 +149,23 @@ ${questions}
 
 REFERENCE SOLUTION:
 ${reference}
+`;
+}
+
+export function buildPaperRetryPrompt(input: PromptInput): string {
+  const paper = clip(input.pastPaperText.trim(), PAPER_CHAR_CAP);
+  const variantPlan = buildVariantPlan(input.pastPaperText);
+  return `The previous reply was planning notes, not an exam. Write the past paper only.
+The first line must be --- PAGE 1 ---.
+Then the course title and question 1. Use one --- PAGE n --- for each original page, with that page's question underneath.
+Do not mention the user, the rules, or THIS RUN. Do not use an arrow →.
+Put [FIGURE FROM ORIGINAL PAGE n] on its own line after the part the figure illustrates.
+
+NUMBER CHANGES:
+${variantPlan}
+
+REFERENCE PAST PAPER:
+${paper}
 `;
 }
 

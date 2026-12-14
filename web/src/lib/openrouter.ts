@@ -47,7 +47,7 @@ export async function completeWithOpenRouter(
           {
             role: "system",
             content:
-              "University examiner. Follow the user prompt. Write the full text under each heading it names. Do not stop after the headings.",
+              "University examiner. Follow the user prompt. Write the exam text it asks for. Do not plan, and do not start with \"The user wants\" or \"Let me\". Do not stop after the headings.",
           },
           { role: "user", content: prompt },
         ],
